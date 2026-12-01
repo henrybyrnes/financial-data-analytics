@@ -3,25 +3,24 @@ import streamlit as st
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
-from financial_data.market_calendar import get_market_rangebreaks 
+from financial_data.market_calendar import get_market_rangebreaks
 
 from financial_data.pipeline import (
     analyze_stock,
     update_stock_data,
     analyze_portfolio,
     compare_portfolio_to_benchmark,
-    update_economic_data
+    update_economic_data,
 )
 
 from financial_data.database.operations import (
     load_economic_data,
-    load_stock_data
+    load_stock_data,
 )
 
-from financial_data.ingestion.stock_data import (
-    get_intraday_stock_data
-)
+from financial_data.ingestion.stock_data import get_intraday_stock_data
 
+# FRED series IDs grouped by topic for the recommended-indicator selector.
 ECONOMIC_INDICATORS = {
     "Economic Growth": {
         "Real GDP": "GDPC1",
@@ -48,13 +47,14 @@ ECONOMIC_INDICATORS = {
 }
 
 
-# Shared Plotly configuration for all charts.
+# Shared Plotly controls keep chart interactions consistent across pages.
 PLOTLY_CONFIG = {
     "scrollZoom": True,
     "displaylogo": False
 }
 
 
+# Configure the page before creating any Streamlit widgets or output.
 st.set_page_config(
     page_title="Financial Data Analytics",
     layout="wide"
@@ -71,6 +71,7 @@ st.write(
 
 st.sidebar.title("Navigation")
 
+# Streamlit reruns this script after widget changes. This selection decides which page renders.
 page = st.sidebar.radio(
     "Select an analysis",
     [
@@ -83,7 +84,7 @@ page = st.sidebar.radio(
 
 
 if page == "Stock Analysis":
-
+    # Gather the symbol, date range, and candle interval before requesting data.
     st.header("Stock Analysis")
 
     ticker = st.text_input(
@@ -117,6 +118,7 @@ if page == "Stock Analysis":
         index=4
     )
 
+    # Convert readable labels to the interval codes expected by the data functions.
     interval_value = {
         "5 Minutes": "5m",
         "15 Minutes": "15m",
@@ -132,12 +134,13 @@ if page == "Stock Analysis":
             "Please select a date range of 60 days or less."
         )
 
+    # Downloading and analysis run only after an explicit button click.
     if st.button("Download Data and Analyze"):
         try:
-
+            # Validate the request before starting any potentially slow data calls.
             if not ticker:
                 raise ValueError("Please enter a stock ticker.")
-            
+
             if start_date >= end_date:
                 raise ValueError(
                     "Start date must be before end date."
@@ -152,7 +155,7 @@ if page == "Stock Analysis":
                     "Please select a date range of 60 days or less."
                 )
 
-            # Make the selected end date inclusive.
+            # The data range uses an exclusive end; add a day to include the selected final date.
             end_date_exclusive = (
                 pd.Timestamp(end_date) + pd.Timedelta(days=1)
             ).strftime("%Y-%m-%d")
@@ -164,6 +167,7 @@ if page == "Stock Analysis":
                     end_date_exclusive
                 )
 
+            # Metrics use daily history; the chart can use daily or intraday prices.
             with st.spinner("Calculating financial metrics..."):
                 results = analyze_stock(
                     ticker,
@@ -171,8 +175,8 @@ if page == "Stock Analysis":
                     end_date_exclusive
                 )
 
+                # Daily prices come from the database; intraday candles are fetched separately.
                 if interval_value == "1d":
-
                     stock_data = load_stock_data(
                         ticker,
                         str(start_date),
@@ -180,16 +184,14 @@ if page == "Stock Analysis":
                     )
 
                 else:
-
                     stock_data = get_intraday_stock_data(
                         ticker,
                         str(start_date),
                         end_date_exclusive,
                         interval=interval_value
                     )
-                
-                
 
+                # Each candle visualizes the interval's open, high, low, and close prices.
                 st.subheader("Price Candlestick Chart")
 
                 candlestick = go.Figure(
@@ -213,14 +215,13 @@ if page == "Stock Analysis":
                     dragmode="pan"
                 )
 
-                
-
                 rangebreaks = get_market_rangebreaks(
                     start_date,
                     end_date,
                     interval=interval_value
                 )
 
+                # Intraday charts hide overnight hours; daily charts need only date breaks.
                 if interval_value != "1d":
                     rangebreaks.append(
                         dict(
@@ -240,10 +241,9 @@ if page == "Stock Analysis":
                     config=PLOTLY_CONFIG
                 )
 
-                
-
             st.subheader("Trading Volume")
 
+            # Reuse the price chart's date breaks so both charts stay aligned.
             volume_chart = px.bar(
                 stock_data,
                 x=stock_data.index,
@@ -269,6 +269,7 @@ if page == "Stock Analysis":
                 config=PLOTLY_CONFIG
             )
 
+            # Display the metrics and return series produced by the analysis pipeline.
             st.subheader(f"{ticker} Analysis")
 
             metric1, metric2, metric3 = st.columns(3)
@@ -313,6 +314,7 @@ if page == "Stock Analysis":
 
             st.subheader("Daily Returns")
 
+            # Unlike cumulative returns above, this chart shows each period's individual change.
             daily_returns_chart = px.line(
                 results["daily_returns"],
                 labels={
@@ -336,6 +338,7 @@ if page == "Stock Analysis":
 
             st.subheader("30-Day Rolling Volatility")
 
+            # A rolling window shows how recent, annualized price variability changes over time.
             rolling_volatility = results["rolling_volatility"]
 
             fig = px.line(
@@ -365,7 +368,7 @@ if page == "Stock Analysis":
 
 
 elif page == "Portfolio Analysis":
-
+    # Portfolio analysis combines user-supplied assets and weights over one date range.
     st.header("Portfolio Analysis")
 
     st.write(
@@ -401,6 +404,7 @@ elif page == "Portfolio Analysis":
             key="portfolio_end_date"
         )
 
+    # Parse the comma-separated form inputs into values the analysis pipeline can use.
     if st.button("Analyze Portfolio"):
 
         try:
@@ -415,6 +419,7 @@ elif page == "Portfolio Analysis":
                 for weight in weights_input.split(",")
             ]
 
+            # Each asset needs one weight, and the weights must describe a fully invested portfolio.
             if len(tickers) != len(weights):
                 raise ValueError(
                     "You must provide exactly one weight for each ticker."
@@ -434,6 +439,7 @@ elif page == "Portfolio Analysis":
 
             with st.spinner("Downloading and storing portfolio data..."):
 
+                # Ensure every requested asset has price history before portfolio analysis.
                 for ticker in tickers:
                     update_stock_data(
                         ticker,
@@ -448,6 +454,7 @@ elif page == "Portfolio Analysis":
                     str(end_date)
                 )
 
+            # The result includes aggregate portfolio metrics and per-asset details.
             st.subheader("Portfolio Performance")
 
             metric1, metric2, metric3 = st.columns(3)
@@ -469,6 +476,7 @@ elif page == "Portfolio Analysis":
 
             st.subheader("Individual Asset Risk Metrics")
 
+            # Compare each holding's risk measures with the portfolio-wide measures above.
             asset_metrics = results["asset_metrics"]
 
             for ticker, metrics in asset_metrics.items():
@@ -494,6 +502,7 @@ elif page == "Portfolio Analysis":
 
             st.subheader("Portfolio Cumulative Returns")
 
+            # Compound daily returns to show the portfolio's cumulative growth.
             cumulative_returns = (
                 (1 + results["portfolio_returns"]).cumprod() - 1
             )
@@ -521,6 +530,7 @@ elif page == "Portfolio Analysis":
 
             st.subheader("Portfolio Daily Returns")
 
+            # This is the portfolio's per-day return series, before compounding.
             portfolio_daily_chart = px.line(
                 results["portfolio_returns"],
                 labels={
@@ -542,6 +552,7 @@ elif page == "Portfolio Analysis":
                 config=PLOTLY_CONFIG
             )
 
+            # Correlations show how each pair of assets' returns move together (-1 to 1).
             correlation_matrix = results["correlation_matrix"]
 
             fig = px.imshow(
@@ -572,6 +583,7 @@ elif page == "Portfolio Analysis":
 
             st.subheader("Individual Asset Performance")
 
+            # Compound each asset's daily returns separately to compare its growth with peers.
             asset_cumulative_returns = (
                 (1 + results["asset_returns"]).cumprod() - 1
             )
@@ -604,7 +616,7 @@ elif page == "Portfolio Analysis":
 
 
 elif page == "Benchmark Comparison":
-
+    # Compare a weighted portfolio with one market index over the same dates.
     st.header("Benchmark Comparison")
 
     st.write(
@@ -642,6 +654,7 @@ elif page == "Benchmark Comparison":
         key="benchmark_end_date"
     )
 
+    # Validate all symbols, weights, and dates before downloading either dataset.
     if st.button("Compare Against Benchmark"):
 
         try:
@@ -682,6 +695,7 @@ elif page == "Benchmark Comparison":
 
             with st.spinner("Downloading portfolio and benchmark data..."):
 
+                # Fetch the component assets and benchmark before calculating returns.
                 for ticker in tickers:
                     update_stock_data(
                         ticker,
@@ -695,6 +709,7 @@ elif page == "Benchmark Comparison":
                     str(end_date)
                 )
 
+                # Compare the portfolio's daily returns with the selected benchmark series.
                 portfolio_results = analyze_portfolio(
                     portfolio_weights,
                     str(start_date),
@@ -724,6 +739,7 @@ elif page == "Benchmark Comparison":
                 f"{comparison_results['benchmark_max_drawdown']:.2%}"
             )
 
+            # Show both investments from a common starting point for easier comparison.
             st.subheader("Cumulative Performance")
 
             performance_data = pd.DataFrame({
@@ -746,7 +762,6 @@ elif page == "Benchmark Comparison":
             fig.update_layout(
                 dragmode="pan",
                 yaxis_tickformat=".1%",
-                
             )
 
             st.plotly_chart(
@@ -757,6 +772,7 @@ elif page == "Benchmark Comparison":
 
             st.subheader("Excess Returns")
 
+            # Excess return is the portfolio return minus the benchmark return for each date.
             fig = px.line(
                 comparison_results["excess_returns"],
                 labels={
@@ -781,6 +797,7 @@ elif page == "Benchmark Comparison":
 
             st.subheader("Daily Return Comparison")
 
+            # Compare the day-to-day movements, not just the cumulative performance.
             fig = px.line(
                 comparison_results["daily_returns"],
                 labels={
@@ -808,7 +825,7 @@ elif page == "Benchmark Comparison":
 
 
 elif page == "Economic Data":
-
+    # This page retrieves individual FRED series or compares several recommended series.
     st.header("Economic Data Analysis")
 
     st.write(
@@ -816,6 +833,7 @@ elif page == "Economic Data":
         "using data from the Federal Reserve Economic Database (FRED)."
     )
 
+    # Flatten grouped choices so the selector can use one option per indicator.
     recommended_indicators = {
         name: series_id
         for category in ECONOMIC_INDICATORS.values()
@@ -833,6 +851,7 @@ elif page == "Economic Data":
         placeholder="Example: DGS2"
     )
 
+    # A custom ID takes precedence; otherwise use the selected recommended series.
     if custom_series_id.strip():
         series_id = custom_series_id.strip().upper()
     else:
@@ -852,6 +871,7 @@ elif page == "Economic Data":
         key="economic_end_date"
     )
 
+    # Retrieve and persist the selected series only when requested.
     if st.button("Retrieve Economic Data"):
 
         try:
@@ -881,6 +901,7 @@ elif page == "Economic Data":
 
             st.subheader("Historical Economic Data")
 
+            # Plot the selected series in its original units and observation frequency.
             fig = px.line(
                 economic_data,
                 x=economic_data.index,
@@ -947,6 +968,7 @@ elif page == "Economic Data":
                         str(end_date)
                     )
 
+            # Align series by date; indicators can have different ranges and frequencies.
             comparison_data = pd.concat(
                 indicator_data,
                 axis=1
@@ -956,6 +978,7 @@ elif page == "Economic Data":
                 index=comparison_data.index
             )
 
+            # Use each series' first available value as the percentage-change baseline.
             for indicator in comparison_data.columns:
 
                 series = comparison_data[indicator].dropna()
@@ -983,6 +1006,7 @@ elif page == "Economic Data":
                 title="Percentage Change in Economic Indicators"
             )
 
+            # Connect sparse observations so lower-frequency series remain readable.
             fig.update_traces(
                 connectgaps=True
             )
