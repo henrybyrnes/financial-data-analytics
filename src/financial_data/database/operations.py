@@ -3,21 +3,22 @@ from sqlalchemy import text
 
 from financial_data.database.connection import get_database_engine
 
+
 def save_stock_data(data: pd.DataFrame) -> None:
     """Save historical stock price data to the PostgreSQL database."""
 
+    # Reject incomplete input early instead of sending partial records to PostgreSQL.
     if data.empty:
         raise ValueError("Stock data cannot be empty.")
 
-    required_columns = [
-        "Open", "High", "Low", "Close", "Volume", "ticker"
-    ]
+    required_columns = ("Open", "High", "Low", "Close", "Volume", "ticker")
 
     if not set(required_columns).issubset(data.columns):
         raise ValueError("Stock data is missing required columns.")
 
     engine = get_database_engine()
 
+    # The upsert makes repeated pipeline runs safe; existing dates are refreshed.
     query = text("""
         INSERT INTO stock_prices (
             ticker, date, open, high, low, close, volume
@@ -35,6 +36,7 @@ def save_stock_data(data: pd.DataFrame) -> None:
 
     records = []
 
+    # DataFrame indices represent trading dates, while rows hold OHLCV values.
     for date, row in data.iterrows():
         records.append({
             "ticker": row["ticker"],
@@ -46,16 +48,17 @@ def save_stock_data(data: pd.DataFrame) -> None:
             "volume": int(row["Volume"])
         })
 
+    # One transaction keeps the bulk insert consistent.
     with engine.begin() as connection:
         connection.execute(query, records)
 
     engine.dispose()
 
 
-
 def save_economic_data(data: pd.Series) -> None:
     """Save an economic time series to the PostgreSQL database."""
 
+    # Both the index and the Series name are needed to identify economic observations.
     if data.empty:
         raise ValueError("Economic data cannot be empty.")
 
@@ -64,6 +67,7 @@ def save_economic_data(data: pd.Series) -> None:
 
     engine = get_database_engine()
 
+    # Series IDs and dates form a natural key, so re-running replaces old values.
     query = text("""
         INSERT INTO economic_data (
             series_id, date, value
@@ -77,6 +81,7 @@ def save_economic_data(data: pd.Series) -> None:
 
     records = []
 
+    # Convert mixed pandas index values into database-compatible dates.
     for date, value in data.items():
         records.append({
             "series_id": data.name,
@@ -84,11 +89,11 @@ def save_economic_data(data: pd.Series) -> None:
             "value": float(value)
         })
 
+    # PostgreSQL commits the records together when this block completes.
     with engine.begin() as connection:
         connection.execute(query, records)
 
     engine.dispose()
-
 
 
 def load_stock_data(
@@ -126,6 +131,7 @@ def load_stock_data(
     if data.empty:
         raise ValueError(f"No stored stock data found for {ticker}.")
 
+    # The database value is converted back to a datetime index for analysis.
     data["date"] = pd.to_datetime(data["date"])
     data = data.set_index("date")
 
@@ -138,6 +144,7 @@ def load_stock_data(
     })
 
     return data
+
 
 def load_economic_data(
     series_id: str,

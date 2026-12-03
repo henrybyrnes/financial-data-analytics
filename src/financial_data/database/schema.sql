@@ -1,3 +1,4 @@
+-- Historical daily stock prices.
 CREATE TABLE IF NOT EXISTS stock_prices (
     id SERIAL PRIMARY KEY,
     ticker VARCHAR(10) NOT NULL,
@@ -10,6 +11,7 @@ CREATE TABLE IF NOT EXISTS stock_prices (
     UNIQUE (ticker, date)
 );
 
+-- Monthly or otherwise periodic economic time-series observations.
 CREATE TABLE IF NOT EXISTS economic_data (
     id SERIAL PRIMARY KEY,
     series_id VARCHAR(50) NOT NULL,
